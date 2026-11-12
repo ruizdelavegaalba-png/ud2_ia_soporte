@@ -140,8 +140,16 @@ async function cargarModelo() {
 async function traducirConModelo(texto) {
   const traductor = await cargarModelo();
   ponerEstado("Traduciendo...");
-  const salida = await traductor(texto);
-  return salida[0].translation_text;
+
+  // Traduzco cada línea por separado para que no se pierdan párrafos
+  const lineas = texto.split("\n");
+  for (let i = 0; i < lineas.length; i++) {
+    if (lineas[i].trim() !== "") {
+      const salida = await traductor(lineas[i]);
+      lineas[i] = salida[0].translation_text;
+    }
+  }
+  return lineas.join("\n");
 }
 
 // Botón Traducir
