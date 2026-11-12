@@ -3,22 +3,62 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
   <title>Traductor offline - UD2 IA</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main>
-    <h1>Traductor offline</h1>
+  <main class="app">
+    <!-- Cabecera: título y backend de ejecución (WebGPU o WASM) -->
+    <header class="cabecera">
+      <div>
+        <h1>Traductor offline</h1>
+        <p class="subtitulo">Los modelos se ejecutan en tu navegador con Transformers.js. Tu texto no sale de tu equipo.</p>
+      </div>
+      <span id="backend" class="insignia" title="Backend de ejecución del modelo">Backend: detectando…</span>
+    </header>
 
-    <!-- TODO: Botón de cambio de idioma (dirección de la traducción) -->
+    <section class="tarjeta">
+      <!-- Botón de cambio de idioma (dirección de la traducción) -->
+      <div class="direccion">
+        <span id="idioma-origen" class="idioma">Inglés</span>
+        <button id="btn-cambiar" class="btn btn-secundario" type="button"
+                aria-label="Cambiar dirección de la traducción" title="Cambiar dirección">
+          ⇄ <span id="texto-direccion">EN → ES</span>
+        </button>
+        <span id="idioma-destino" class="idioma">Español</span>
+      </div>
 
-    <!-- TODO: Textarea para introducir el texto a traducir -->
+      <!-- Textarea para el texto de entrada -->
+      <label id="etiqueta-entrada" for="entrada" class="etiqueta">Texto en inglés</label>
+      <textarea id="entrada" rows="6" placeholder="Write the text you want to translate…"></textarea>
 
-    <!-- TODO: Botón "Traducir" -->
+      <!-- Botón traducir con el atajo de teclado -->
+      <div class="acciones">
+        <span class="pista"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> para traducir</span>
+        <button id="btn-traducir" class="btn btn-primario" type="button">Traducir</button>
+      </div>
 
-    <!-- TODO: Indicador de estado (cargando modelo, traduciendo, listo...) -->
+      <!-- Indicador de estado con barra de progreso de la descarga del modelo -->
+      <div id="estado" class="estado" role="status" aria-live="polite">
+        <span id="estado-texto">Listo</span>
+        <div id="progreso" class="progreso" hidden>
+          <div id="progreso-barra" class="progreso-barra"></div>
+        </div>
+      </div>
 
-    <!-- TODO: Caja de resultado con la traducción -->
+      <!-- Caja de resultado con botón para copiar -->
+      <div class="resultado-cabecera">
+        <span id="etiqueta-resultado" class="etiqueta">Traducción al español</span>
+        <button id="btn-copiar" class="btn btn-secundario btn-pequeno" type="button" disabled>Copiar</button>
+      </div>
+      <output id="resultado" class="resultado" for="entrada" aria-live="polite"></output>
+    </section>
+
+    <footer class="pie">
+      Modelos: Xenova/opus-mt-en-es y Xenova/opus-mt-es-en (Hugging Face).
+      La primera vez se descargan y después quedan en la caché del navegador.
+    </footer>
   </main>
 
   <script type="module" src="app.js"></script>

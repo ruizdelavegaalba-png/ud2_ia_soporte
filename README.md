@@ -8,6 +8,23 @@ Práctica de DAW sobre IA: un traductor offline en el navegador con **Transforme
 
 ## Uso del frontend
 
+El frontend (`frontend/`) es un traductor **inglés ⇄ español** que ejecuta los modelos `Xenova/opus-mt-en-es` y `Xenova/opus-mt-es-en` **dentro del navegador** con Transformers.js. No usa ninguna API externa: el texto nunca sale del equipo.
+
+### Abrir con Live Server
+
+1. Abre la carpeta del proyecto en VS Code con la extensión **Live Server** instalada.
+2. Clic derecho sobre `frontend/index.html` → **Open with Live Server**.
+3. Se abrirá en `http://127.0.0.1:5500/frontend/index.html`.
+
+> **No lo abras con doble clic** (`file://`). WebGPU, los módulos ES y la caché del navegador necesitan un *contexto seguro*: `localhost` o HTTPS.
+
+### Funcionamiento
+
+- **Primera traducción:** se descarga el modelo de esa dirección desde Hugging Face (verás *Cargando modelo… X%* con barra de progreso). Después queda en la **caché del navegador**, así que las siguientes veces carga casi al instante y funciona sin conexión.
+- **Cambio de dirección (⇄):** alterna EN → ES / ES → EN. Cada modelo se carga solo la primera vez que se usa y se guarda en memoria para no volver a cargarlo.
+- **WebGPU o WASM:** la insignia de la cabecera indica el backend. Si el navegador tiene WebGPU con una GPU compatible se usa la GPU (`fp32`); si no, o si WebGPU falla al cargar o traducir, se pasa automáticamente a WebAssembly en la CPU (modelo cuantizado `q8`).
+- **Atajos:** <kbd>Ctrl</kbd> + <kbd>Enter</kbd> traduce y el botón **Copiar** copia el resultado al portapapeles.
+
 ## Uso del backend
 
 El backend (`backend/soporte.py`) es un servicio de soporte para una empresa de comercio internacional. Analiza la consulta de un cliente (en español o inglés) con el modelo `gemini-3.1-flash-lite` y devuelve un JSON con `categoria`, `prioridad` y `respuesta_sugerida` (siempre en español).

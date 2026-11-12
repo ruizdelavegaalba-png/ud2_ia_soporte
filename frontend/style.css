@@ -1,1 +1,322 @@
 /* style.css - Estilos del traductor offline (UD2 - IA en DAW) */
+
+/* ------------------------------------------------------------------
+   1. Variables de color (tema claro por defecto)
+   ------------------------------------------------------------------ */
+:root {
+  --fondo: #f4f5f7;
+  --tarjeta: #ffffff;
+  --texto: #1c1f24;
+  --texto-suave: #5c6470;
+  --borde: #d9dde3;
+  --campo: #fafbfc;
+  --primario: #2f6fed;
+  --primario-hover: #2459c4;
+  --primario-texto: #ffffff;
+  --secundario: #eef1f5;
+  --secundario-hover: #e1e6ed;
+  --ok: #1f8a4c;
+  --error: #c62828;
+  --error-fondo: #fdecea;
+  --sombra: 0 1px 3px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.06);
+  --radio: 12px;
+}
+
+/* Tema oscuro según la preferencia del sistema operativo */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fondo: #121417;
+    --tarjeta: #1b1e23;
+    --texto: #e7e9ec;
+    --texto-suave: #9aa3ae;
+    --borde: #2e333a;
+    --campo: #15181c;
+    --primario: #5b8cff;
+    --primario-hover: #7aa2ff;
+    --primario-texto: #0d1117;
+    --secundario: #262a31;
+    --secundario-hover: #30353d;
+    --ok: #4cc27f;
+    --error: #ff7b72;
+    --error-fondo: #3a1d1d;
+    --sombra: 0 1px 3px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.3);
+  }
+}
+
+/* ------------------------------------------------------------------
+   2. Base
+   ------------------------------------------------------------------ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--fondo);
+  color: var(--texto);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+}
+
+.app {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 32px 16px;
+}
+
+/* ------------------------------------------------------------------
+   3. Cabecera
+   ------------------------------------------------------------------ */
+.cabecera {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.75rem;
+}
+
+.subtitulo {
+  margin: 4px 0 0;
+  color: var(--texto-suave);
+  font-size: 0.95rem;
+}
+
+/* Insignia que indica el backend (WebGPU / WASM) */
+.insignia {
+  flex-shrink: 0;
+  padding: 4px 12px;
+  border: 1px solid var(--borde);
+  border-radius: 999px;
+  background: var(--tarjeta);
+  color: var(--texto-suave);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.insignia.webgpu {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+/* ------------------------------------------------------------------
+   4. Tarjeta principal
+   ------------------------------------------------------------------ */
+.tarjeta {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 24px;
+  background: var(--tarjeta);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  box-shadow: var(--sombra);
+}
+
+/* Fila de dirección: origen ⇄ destino */
+.direccion {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.idioma {
+  font-weight: 600;
+}
+
+#idioma-origen {
+  text-align: right;
+}
+
+.etiqueta {
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+textarea {
+  width: 100%;
+  min-height: 140px;
+  padding: 12px;
+  resize: vertical;
+  border: 1px solid var(--borde);
+  border-radius: 8px;
+  background: var(--campo);
+  color: var(--texto);
+  font: inherit;
+}
+
+textarea:focus,
+.btn:focus-visible {
+  outline: 2px solid var(--primario);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------
+   5. Botones
+   ------------------------------------------------------------------ */
+.btn {
+  padding: 10px 20px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primario {
+  background: var(--primario);
+  color: var(--primario-texto);
+}
+
+.btn-primario:hover:not(:disabled) {
+  background: var(--primario-hover);
+}
+
+.btn-secundario {
+  background: var(--secundario);
+  border-color: var(--borde);
+  color: var(--texto);
+}
+
+.btn-secundario:hover:not(:disabled) {
+  background: var(--secundario-hover);
+}
+
+.btn-pequeno {
+  padding: 4px 12px;
+  font-size: 0.85rem;
+}
+
+.acciones {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.pista {
+  color: var(--texto-suave);
+  font-size: 0.85rem;
+}
+
+kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--borde);
+  border-radius: 4px;
+  background: var(--campo);
+  font-family: inherit;
+  font-size: 0.8rem;
+}
+
+/* ------------------------------------------------------------------
+   6. Estado y barra de progreso
+   ------------------------------------------------------------------ */
+.estado {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--secundario);
+  color: var(--texto-suave);
+  font-size: 0.9rem;
+}
+
+.estado.ok {
+  color: var(--ok);
+}
+
+.estado.error {
+  background: var(--error-fondo);
+  color: var(--error);
+}
+
+.progreso {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--borde);
+}
+
+.progreso-barra {
+  width: 0%;
+  height: 100%;
+  background: var(--primario);
+  transition: width 0.2s ease;
+}
+
+/* ------------------------------------------------------------------
+   7. Resultado
+   ------------------------------------------------------------------ */
+.resultado-cabecera {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.resultado {
+  display: block;
+  min-height: 100px;
+  padding: 12px;
+  border: 1px dashed var(--borde);
+  border-radius: 8px;
+  background: var(--campo);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.resultado:empty::before {
+  content: "Aquí aparecerá la traducción.";
+  color: var(--texto-suave);
+}
+
+.pie {
+  margin-top: 20px;
+  color: var(--texto-suave);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------------
+   8. Responsive (móvil)
+   ------------------------------------------------------------------ */
+@media (max-width: 560px) {
+  .app {
+    padding: 20px 16px;
+  }
+
+  .cabecera {
+    flex-direction: column;
+  }
+
+  .tarjeta {
+    padding: 16px;
+  }
+
+  .acciones {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .pista {
+    text-align: center;
+  }
+}
