@@ -1,12 +1,4 @@
-"""
-soporte.py - Backend de soporte técnico con Gemini (UD2 - IA en DAW).
-
-Servicio de atención al cliente para una empresa de comercio internacional.
-Recibe consultas en español o inglés y devuelve, en formato JSON:
-  - la categoría de la consulta,
-  - su prioridad,
-  - un borrador de respuesta cordial SIEMPRE en español.
-"""
+"""soporte.py - Backend de soporte técnico con Gemini (UD2 - IA en DAW)."""
 
 import os
 import sys
@@ -20,18 +12,9 @@ from google.genai import types
 from google.genai.errors import APIError
 
 
-# ---------------------------------------------------------------------------
-# 1. CONFIGURACIÓN
-# ---------------------------------------------------------------------------
-
-# Modelo de Gemini que vamos a usar
 MODELO = "gemini-3.1-flash-lite"
-
-# Temperatura baja: respuestas más coherentes y menos "creativas",
-# que es lo que interesa en un servicio de soporte
 TEMPERATURA = 0.3
 
-# Instrucción de sistema: define el papel del modelo en todas las peticiones
 SYSTEM_INSTRUCTION = (
     "Eres un agente de atención al cliente de una empresa de comercio "
     "internacional. Tu tarea es analizar la consulta del cliente, "
@@ -40,15 +23,9 @@ SYSTEM_INSTRUCTION = (
     "estar SIEMPRE en español, aunque el cliente escriba en inglés u otro idioma."
 )
 
-# Códigos HTTP que consideramos errores TEMPORALES (merece la pena reintentar):
-#   429 = demasiadas peticiones (límite de cuota)
-#   500 = error interno del servidor
-#   503 = servicio no disponible / sobrecargado
-# El resto (400, 401, 403, 404...) son errores de nuestra petición o de
-# permisos: reintentar no los arregla, así que se lanzan directamente.
+# Solo se reintentan los errores temporales; 400, 401, 403, 404... se lanzan directamente
 CODIGOS_REINTENTABLES = {429, 500, 503}
 
-# Mensajes de ejemplo para probar el servicio de golpe
 MENSAJES_EJEMPLO = [
     "Hi, I ordered a package three weeks ago (order #48213) and it still "
     "hasn't arrived. The tracking hasn't updated in 10 days. What's going on?",
@@ -59,13 +36,7 @@ MENSAJES_EJEMPLO = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# 2. JSON SCHEMA DE LA RESPUESTA
-# ---------------------------------------------------------------------------
-# Obligamos a Gemini a devolver exactamente esta estructura. Al ir en la
-# configuración (response_schema) y no solo en el prompt, el modelo no puede
-# inventarse campos ni valores fuera de los enum.
-
+# JSON Schema: obliga a Gemini a devolver exactamente estos campos y valores
 RESPONSE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -84,28 +55,16 @@ RESPONSE_SCHEMA = {
             "description": "Borrador de respuesta cordial y profesional en español.",
         },
     },
-    # Los tres campos son obligatorios
     "required": ["categoria", "prioridad", "respuesta_sugerida"],
 }
 
 
-# ---------------------------------------------------------------------------
-# 3. CLIENTE DE GEMINI (API KEY SEGURA)
-# ---------------------------------------------------------------------------
-
 def crear_cliente() -> genai.Client:
-    """Carga la API key desde .env y crea el cliente de Gemini.
-
-    La clave nunca se imprime ni se escribe en el código: se lee de la
-    variable de entorno GEMINI_API_KEY, que viene del archivo .env
-    (excluido del repositorio mediante .gitignore).
-    """
-    # Lee el archivo .env y carga sus variables en el entorno del proceso
+    """Carga GEMINI_API_KEY desde .env y crea el cliente de Gemini."""
     load_dotenv()
 
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
-        # Mensaje claro SIN mostrar ningún valor y salimos del programa
         print(
             "ERROR: no se ha encontrado la variable GEMINI_API_KEY.\n"
             "Crea un archivo .env a partir de .env.example y añade tu clave."
@@ -115,17 +74,13 @@ def crear_cliente() -> genai.Client:
     return genai.Client(api_key=api_key)
 
 
-# ---------------------------------------------------------------------------
-# 4. LLAMADA A GEMINI CON SALIDA ESTRUCTURADA
-# ---------------------------------------------------------------------------
-
 def analizar_consulta(cliente: genai.Client, mensaje: str) -> dict:
-    """Envía el mensaje del cliente a Gemini y devuelve el JSON como diccionario."""
+    """Envía el mensaje a Gemini y devuelve la respuesta JSON como diccionario."""
     config = types.GenerateContentConfig(
         system_instruction=SYSTEM_INSTRUCTION,
         temperature=TEMPERATURA,
-        response_mime_type="application/json",  # Queremos JSON, no texto libre
-        response_schema=RESPONSE_SCHEMA,        # ...y con esta estructura exacta
+        response_mime_type="application/json",
+        response_schema=RESPONSE_SCHEMA,
     )
 
     respuesta = cliente.models.generate_content(
@@ -134,8 +89,7 @@ def analizar_consulta(cliente: genai.Client, mensaje: str) -> dict:
         config=config,
     )
 
-    # Comprobamos por qué terminó de generar el modelo. Si se cortó por el
-    # límite de tokens, el JSON estará incompleto y json.loads fallaría.
+    # Si se cortó por el límite de tokens, el JSON estaría incompleto
     if respuesta.candidates:
         motivo = respuesta.candidates[0].finish_reason
         if motivo == types.FinishReason.MAX_TOKENS:
@@ -147,13 +101,8 @@ def analizar_consulta(cliente: genai.Client, mensaje: str) -> dict:
     if not respuesta.text:
         raise RuntimeError("Gemini no ha devuelto ningún contenido.")
 
-    # Convertimos el texto JSON en un diccionario de Python
     return json.loads(respuesta.text)
 
-
-# ---------------------------------------------------------------------------
-# 5. REINTENTOS CON BACKOFF EXPONENCIAL Y JITTER
-# ---------------------------------------------------------------------------
 
 def analizar_con_reintentos(
     cliente: genai.Client,
@@ -161,27 +110,20 @@ def analizar_con_reintentos(
     max_retries: int = 5,
     base_delay: float = 1.0,
 ) -> dict:
-    """Llama a analizar_consulta() reintentando solo los errores temporales.
-
-    Backoff exponencial: la espera se duplica en cada intento (1s, 2s, 4s...).
-    Jitter: se suma un tiempo aleatorio para que, si muchos clientes fallan a
-    la vez, no reintenten todos en el mismo instante y saturen el servidor.
-    """
+    """Llama a analizar_consulta() reintentando los errores temporales con backoff y jitter."""
     for intento in range(max_retries + 1):
         try:
             return analizar_consulta(cliente, mensaje)
 
         except APIError as error:
-            # Errores permanentes (400, 401, 403, 404...): no tiene sentido reintentar
             if error.code not in CODIGOS_REINTENTABLES:
                 raise
 
-            # Si ya hemos agotado los reintentos, lanzamos el último error
             if intento == max_retries:
                 print(f"Se han agotado los {max_retries} reintentos.")
                 raise
 
-            # Espera = base_delay * 2^intento + jitter aleatorio entre 0 y backoff
+            # Backoff exponencial (1s, 2s, 4s...) + jitter aleatorio para no saturar el servidor
             backoff = base_delay * 2 ** intento
             espera = backoff + random.uniform(0, backoff)
 
@@ -192,18 +134,14 @@ def analizar_con_reintentos(
             time.sleep(espera)
 
 
-# ---------------------------------------------------------------------------
-# 6. FUNCIÓN PRINCIPAL (BUCLE POR CONSOLA)
-# ---------------------------------------------------------------------------
-
 def mostrar_resultado(mensaje: str, resultado: dict) -> None:
-    """Imprime el mensaje original y el JSON formateado (con tildes y eñes)."""
+    """Imprime el mensaje original y el JSON formateado."""
     print(f"\nCliente: {mensaje}")
     print(json.dumps(resultado, indent=2, ensure_ascii=False))
 
 
 def procesar(cliente: genai.Client, mensaje: str) -> None:
-    """Analiza un mensaje y muestra el resultado, sin romper el bucle si falla."""
+    """Analiza un mensaje y muestra el resultado o el error sin cortar el bucle."""
     try:
         resultado = analizar_con_reintentos(cliente, mensaje)
         mostrar_resultado(mensaje, resultado)
@@ -214,6 +152,7 @@ def procesar(cliente: genai.Client, mensaje: str) -> None:
 
 
 def main() -> None:
+    """Bucle por consola: analiza mensajes hasta que se escribe 'salir'."""
     cliente = crear_cliente()
 
     print("=== Soporte técnico - Comercio internacional (Gemini) ===")
@@ -225,7 +164,6 @@ def main() -> None:
         try:
             mensaje = input("\n> ").strip()
         except (EOFError, KeyboardInterrupt):
-            # Ctrl+C / Ctrl+D también cierran el programa limpiamente
             print()
             break
 

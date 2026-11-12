@@ -1,18 +1,8 @@
 // app.js - Lógica del traductor offline con Transformers.js (UD2 - IA en DAW)
-//
-// Los modelos de traducción se descargan una vez desde Hugging Face y se
-// ejecutan EN EL NAVEGADOR (WebGPU si está disponible, si no WASM).
-// No se llama a ninguna API externa: el texto nunca sale del equipo.
 
-// Importamos pipeline desde el CDN de jsDelivr con la versión 3.x FIJADA,
-// para que el proyecto no se rompa si sale una versión nueva incompatible.
+// Versión 3.x fijada para que una actualización no rompa el proyecto
 import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
 
-// ---------------------------------------------------------------------------
-// 1. CONFIGURACIÓN
-// ---------------------------------------------------------------------------
-
-// Datos de cada dirección de traducción: modelo y textos de la interfaz
 const DIRECCIONES = {
   "en-es": {
     modelo: "Xenova/opus-mt-en-es",
@@ -34,34 +24,21 @@ const DIRECCIONES = {
   },
 };
 
-// Opciones de carga según el backend:
-//  - WebGPU usa la GPU y el modelo en precisión completa (fp32).
-//  - WASM usa la CPU con el modelo cuantizado a 8 bits (q8): pesa menos y va más rápido en CPU.
+// WebGPU: GPU con precisión completa. WASM: CPU con modelo cuantizado a 8 bits.
 const OPCIONES_BACKEND = {
   webgpu: { device: "webgpu", dtype: "fp32" },
   wasm: { device: "wasm", dtype: "q8" },
 };
 
-// ---------------------------------------------------------------------------
-// 2. ESTADO DE LA APLICACIÓN
-// ---------------------------------------------------------------------------
-
 let direccionActual = "en-es";
 
-// Caché de modelos ya cargados: dirección -> { traductor, backend }.
-// Así cada modelo se carga solo la primera vez que se necesita y, al cambiar
-// de dirección y volver, se reutiliza sin descargarlo ni inicializarlo otra vez.
+// Caché de modelos: cada dirección se carga una sola vez y se reutiliza
 const cacheModelos = new Map();
 
-// Si WebGPU falla una vez, lo recordamos y usamos WASM para los siguientes modelos
+// Si WebGPU falla una vez, los siguientes modelos se cargan directamente con WASM
 let webgpuHaFallado = false;
 
-// Promesa con el resultado de la detección de WebGPU (se calcula una sola vez)
 const webgpuDisponible = detectarWebGPU();
-
-// ---------------------------------------------------------------------------
-// 3. REFERENCIAS AL DOM
-// ---------------------------------------------------------------------------
 
 const $ = (id) => document.getElementById(id);
 
@@ -83,51 +60,32 @@ const ui = {
   resultado: $("resultado"),
 };
 
-// ---------------------------------------------------------------------------
-// 4. DETECCIÓN DE WEBGPU
-// ---------------------------------------------------------------------------
+// --- Detección de WebGPU ---
 
-/**
- * Comprueba si WebGPU se puede usar DE VERDAD.
- *
- * No basta con que exista navigator.gpu: algunos navegadores lo exponen pero
- * no tienen una GPU compatible (o está desactivada), y entonces
- * requestAdapter() devuelve null. Por eso hacemos las dos comprobaciones.
- */
 async function detectarWebGPU() {
-  // 1) ¿El navegador conoce la API WebGPU?
+  // No basta con que exista navigator.gpu: también tiene que haber un adaptador real
   if (!("gpu" in navigator)) {
     return false;
   }
-  // 2) ¿Hay un adaptador (GPU) real disponible?
   try {
     const adaptador = await navigator.gpu.requestAdapter();
     return adaptador !== null;
   } catch {
-    // requestAdapter() puede lanzar en algunos entornos: lo tratamos como "no disponible"
     return false;
   }
 }
 
-/** Decide qué backend usar para cargar el siguiente modelo. */
 async function elegirBackend() {
   const hayWebGPU = await webgpuDisponible;
   return hayWebGPU && !webgpuHaFallado ? "webgpu" : "wasm";
 }
 
-// ---------------------------------------------------------------------------
-// 5. CARGA DE MODELOS (PATRÓN PIPELINE + CACHÉ + FALLBACK)
-// ---------------------------------------------------------------------------
+// --- Carga de modelos ---
 
-/**
- * Crea el pipeline de traducción para una dirección y un backend concretos,
- * informando del progreso de descarga en la interfaz.
- */
 async function cargarModelo(direccion, backend) {
   const { modelo } = DIRECCIONES[direccion];
 
-  // Un modelo son varios archivos (encoder, decoder, tokenizer, config...).
-  // Guardamos lo descargado de cada uno para calcular un porcentaje global.
+  // El progreso global suma lo descargado de todos los archivos del modelo
   const archivos = new Map();
 
   const progress_callback = (info) => {
@@ -147,20 +105,12 @@ async function cargarModelo(direccion, backend) {
   return pipeline("translation", modelo, {
     ...OPCIONES_BACKEND[backend],
     progress_callback,
-    // onnxruntime escribe avisos internos con console.error (p. ej. que algunas
-    // operaciones de forma se ejecutan en CPU). No son errores: mostramos solo
-    // los errores reales (nivel 3 = error).
-    session_options: { logSeverityLevel: 3 },
+    session_options: { logSeverityLevel: 3 }, // Oculta los avisos internos de onnxruntime
   });
 }
 
-/**
- * Devuelve el traductor de una dirección, cargándolo solo si no está en caché.
- *
- * FALLBACK TRANSPARENTE: si se intenta con WebGPU y la carga falla,
- * se vuelve a intentar automáticamente con WASM sin que el usuario haga nada.
- */
 async function obtenerTraductor(direccion) {
+  // Caché: si ya está cargado, se reutiliza
   if (cacheModelos.has(direccion)) {
     return cacheModelos.get(direccion);
   }
@@ -172,9 +122,9 @@ async function obtenerTraductor(direccion) {
     traductor = await cargarModelo(direccion, backend);
   } catch (error) {
     if (backend !== "webgpu") {
-      throw error; // Si ya era WASM no hay alternativa: mostramos el error
+      throw error;
     }
-    // Falló WebGPU: lo marcamos y reintentamos con WASM
+    // Fallback: si WebGPU falla al cargar, se reintenta automáticamente con WASM
     console.warn("WebGPU no ha podido cargar el modelo, se usa WASM.", error);
     webgpuHaFallado = true;
     backend = "wasm";
@@ -187,44 +137,28 @@ async function obtenerTraductor(direccion) {
   return entrada;
 }
 
-/** Libera un modelo de la memoria (sobre todo importante en la GPU). */
 async function liberarModelo(traductor) {
   try {
     await traductor.dispose();
   } catch {
-    // Si no se puede liberar no es grave: lo ignoramos
+    // No es crítico si no se puede liberar
   }
 }
 
-// ---------------------------------------------------------------------------
-// 6. TRADUCCIÓN
-// ---------------------------------------------------------------------------
+// --- Traducción ---
 
-/**
- * Traduce el texto línea a línea (los modelos opus-mt trabajan mejor con
- * frases cortas) y conserva los saltos de línea originales.
- */
 async function ejecutarTraduccion(traductor, texto) {
+  // Se traduce línea a línea para conservar los saltos de línea
   const lineas = texto.split("\n");
   const conContenido = lineas.filter((linea) => linea.trim() !== "");
 
-  // El pipeline acepta un array y devuelve [{ translation_text }, ...]
   const salida = await traductor(conContenido);
   const traducciones = salida.map((item) => item.translation_text);
 
-  // Reconstruimos el texto respetando las líneas vacías
   let i = 0;
   return lineas.map((linea) => (linea.trim() === "" ? linea : traducciones[i++])).join("\n");
 }
 
-/**
- * Traduce con el modelo de la dirección actual.
- *
- * FALLBACK TRANSPARENTE (2ª parte): a veces WebGPU carga bien el modelo pero
- * falla al ejecutarlo (memoria, drivers, operaciones no soportadas...).
- * En ese caso descartamos el modelo WebGPU, cargamos la versión WASM y
- * repetimos la traducción automáticamente.
- */
 async function traducirTexto(texto) {
   const direccion = direccionActual;
   const { traductor, backend } = await obtenerTraductor(direccion);
@@ -236,30 +170,27 @@ async function traducirTexto(texto) {
     if (backend !== "webgpu") {
       throw error;
     }
+    // Fallback: si WebGPU falla al traducir, se carga la versión WASM y se repite
     console.warn("WebGPU ha fallado al traducir, se reintenta con WASM.", error);
     webgpuHaFallado = true;
     cacheModelos.delete(direccion);
     await liberarModelo(traductor);
 
     mostrarEstado("WebGPU ha fallado, cargando versión WASM… 0%");
-    const nuevo = await obtenerTraductor(direccion); // Ahora elegirá WASM
+    const nuevo = await obtenerTraductor(direccion);
     mostrarEstado("Traduciendo…");
     return ejecutarTraduccion(nuevo.traductor, texto);
   }
 }
 
-// ---------------------------------------------------------------------------
-// 7. INTERFAZ: ESTADO, PROGRESO Y BOTONES
-// ---------------------------------------------------------------------------
+// --- Interfaz ---
 
-/** Muestra un mensaje en el indicador de estado. tipo: "" | "ok" | "error" */
 function mostrarEstado(texto, tipo = "") {
   ui.estadoTexto.textContent = texto;
   ui.estado.className = `estado ${tipo}`.trim();
   ui.progreso.hidden = true;
 }
 
-/** Muestra "Cargando modelo... X%" y actualiza la barra de progreso. */
 function mostrarProgreso(porcentaje) {
   ui.estadoTexto.textContent = `Cargando modelo… ${porcentaje}%`;
   ui.estado.className = "estado";
@@ -267,7 +198,6 @@ function mostrarProgreso(porcentaje) {
   ui.progresoBarra.style.width = `${porcentaje}%`;
 }
 
-/** Indica en la cabecera qué backend se está usando. */
 function mostrarBackend(backend) {
   if (backend === "webgpu") {
     ui.backend.textContent = "Backend: WebGPU";
@@ -276,17 +206,14 @@ function mostrarBackend(backend) {
     ui.backend.textContent = webgpuHaFallado ? "Backend: WASM (fallback)" : "Backend: WASM";
     ui.backend.title = "El modelo se ejecuta en la CPU con WebAssembly";
   }
-  ui.backend.classList.toggle("webgpu", backend === "webgpu");
 }
 
-/** Deshabilita los botones mientras se carga o traduce. */
 function setOcupado(ocupado) {
   ui.btnTraducir.disabled = ocupado;
   ui.btnCambiar.disabled = ocupado;
   ui.btnCopiar.disabled = ocupado || ui.resultado.textContent === "";
 }
 
-/** Convierte un error técnico en un mensaje legible para el usuario. */
 function mensajeDeError(error) {
   const texto = String(error?.message ?? error);
   if (/fetch|network|Failed to load|404/i.test(texto)) {
@@ -298,7 +225,6 @@ function mensajeDeError(error) {
   return `Ha ocurrido un error al traducir: ${texto}`;
 }
 
-/** Actualiza etiquetas, placeholder y botón según la dirección actual. */
 function actualizarTextosDireccion() {
   const d = DIRECCIONES[direccionActual];
   ui.textoDireccion.textContent = d.etiqueta;
@@ -308,17 +234,13 @@ function actualizarTextosDireccion() {
   ui.etiquetaResultado.textContent = d.etiquetaResultado;
   ui.entrada.placeholder = d.placeholder;
 
-  // Si el modelo de esta dirección ya está cargado, mostramos su backend
   if (cacheModelos.has(direccionActual)) {
     mostrarBackend(cacheModelos.get(direccionActual).backend);
   }
 }
 
-// ---------------------------------------------------------------------------
-// 8. MANEJADORES DE EVENTOS
-// ---------------------------------------------------------------------------
+// --- Eventos ---
 
-/** Botón "Traducir" (y atajo Ctrl+Enter). */
 async function alPulsarTraducir() {
   const texto = ui.entrada.value.trim();
   if (!texto) {
@@ -339,7 +261,6 @@ async function alPulsarTraducir() {
   }
 }
 
-/** Botón de cambio de dirección: intercambia idiomas y, si hay traducción, la pasa a la entrada. */
 function alCambiarDireccion() {
   direccionActual = direccionActual === "en-es" ? "es-en" : "en-es";
 
@@ -354,7 +275,6 @@ function alCambiarDireccion() {
   mostrarEstado("Listo");
 }
 
-/** Botón "Copiar": copia la traducción al portapapeles. */
 async function alCopiar() {
   const texto = ui.resultado.textContent;
   if (!texto) return;
@@ -370,7 +290,6 @@ async function alCopiar() {
   }, 1500);
 }
 
-/** Atajo de teclado: Ctrl+Enter (o Cmd+Enter en Mac) traduce. */
 function alPulsarTecla(evento) {
   if (evento.key === "Enter" && (evento.ctrlKey || evento.metaKey)) {
     evento.preventDefault();
@@ -380,9 +299,7 @@ function alPulsarTecla(evento) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 9. INICIALIZACIÓN
-// ---------------------------------------------------------------------------
+// --- Inicialización ---
 
 function iniciar() {
   ui.btnTraducir.addEventListener("click", alPulsarTraducir);
@@ -390,8 +307,7 @@ function iniciar() {
   ui.btnCopiar.addEventListener("click", alCopiar);
   ui.entrada.addEventListener("keydown", alPulsarTecla);
 
-  // Red de seguridad: cualquier promesa rechazada que se escape se muestra
-  // en la interfaz en lugar de quedar como error sin capturar en consola.
+  // Red de seguridad: ninguna promesa rechazada queda sin capturar
   window.addEventListener("unhandledrejection", (evento) => {
     evento.preventDefault();
     console.warn("Error no controlado:", evento.reason);
@@ -400,10 +316,7 @@ function iniciar() {
   });
 
   actualizarTextosDireccion();
-
-  // Mostramos el backend previsto en cuanto termina la detección de WebGPU
   webgpuDisponible.then((hayWebGPU) => mostrarBackend(hayWebGPU ? "webgpu" : "wasm"));
-
   mostrarEstado("Listo. El modelo se descargará la primera vez que traduzcas.");
 }
 
