@@ -101,20 +101,9 @@ async function cargarModelo() {
     return modelosCargados[direccion];
   }
 
-  // Un modelo tiene varios archivos, así que sumo el progreso de todos
-  const archivos = {};
-
   function alProgresar(datos) {
-    if (datos.status === "progress" && datos.total) {
-      archivos[datos.file] = { cargado: datos.loaded, total: datos.total };
-
-      let cargado = 0;
-      let total = 0;
-      for (const nombre in archivos) {
-        cargado += archivos[nombre].cargado;
-        total += archivos[nombre].total;
-      }
-      ponerProgreso(Math.round((cargado / total) * 100));
+    if (datos.status === "progress") {
+      ponerProgreso(Math.round(datos.progress));
     }
   }
 
