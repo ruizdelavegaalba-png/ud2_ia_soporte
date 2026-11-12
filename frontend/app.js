@@ -1,323 +1,236 @@
-// app.js - Lógica del traductor offline con Transformers.js (UD2 - IA en DAW)
+// app.js - Traductor offline con Transformers.js (UD2 - IA en DAW)
 
-// Versión 3.x fijada para que una actualización no rompa el proyecto
 import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
 
-const DIRECCIONES = {
+// Elementos de la página
+const botonTraducir = document.getElementById("btn-traducir");
+const botonCambiar = document.getElementById("btn-cambiar");
+const botonCopiar = document.getElementById("btn-copiar");
+const textoEntrada = document.getElementById("entrada");
+const cajaResultado = document.getElementById("resultado");
+const textoEstado = document.getElementById("estado-texto");
+const cajaEstado = document.getElementById("estado");
+const barraContenedor = document.getElementById("progreso");
+const barra = document.getElementById("progreso-barra");
+const insigniaBackend = document.getElementById("backend");
+
+// Datos de cada dirección de traducción
+const idiomas = {
   "en-es": {
     modelo: "Xenova/opus-mt-en-es",
-    etiqueta: "EN → ES",
+    boton: "EN → ES",
     origen: "Inglés",
     destino: "Español",
     etiquetaEntrada: "Texto en inglés",
     etiquetaResultado: "Traducción al español",
-    placeholder: "Write the text you want to translate…",
+    placeholder: "Write the text you want to translate...",
   },
   "es-en": {
     modelo: "Xenova/opus-mt-es-en",
-    etiqueta: "ES → EN",
+    boton: "ES → EN",
     origen: "Español",
     destino: "Inglés",
     etiquetaEntrada: "Texto en español",
     etiquetaResultado: "Traducción al inglés",
-    placeholder: "Escribe el texto que quieres traducir…",
+    placeholder: "Escribe el texto que quieres traducir...",
   },
 };
 
-// WebGPU: GPU con precisión completa. WASM: CPU con modelo cuantizado a 8 bits.
-const OPCIONES_BACKEND = {
-  webgpu: { device: "webgpu", dtype: "fp32" },
-  wasm: { device: "wasm", dtype: "q8" },
-};
+let direccion = "en-es";
 
-let direccionActual = "en-es";
+// Aquí guardo los modelos que ya he cargado para no cargarlos otra vez
+let modelosCargados = {};
 
-// Caché de modelos: cada dirección se carga una sola vez y se reutiliza
-const cacheModelos = new Map();
+// "webgpu" o "wasm", se decide al arrancar
+let dispositivo = "wasm";
 
-// Si WebGPU falla una vez, los siguientes modelos se cargan directamente con WASM
-let webgpuHaFallado = false;
-
-const webgpuDisponible = detectarWebGPU();
-
-const $ = (id) => document.getElementById(id);
-
-const ui = {
-  backend: $("backend"),
-  btnCambiar: $("btn-cambiar"),
-  textoDireccion: $("texto-direccion"),
-  idiomaOrigen: $("idioma-origen"),
-  idiomaDestino: $("idioma-destino"),
-  etiquetaEntrada: $("etiqueta-entrada"),
-  entrada: $("entrada"),
-  btnTraducir: $("btn-traducir"),
-  estado: $("estado"),
-  estadoTexto: $("estado-texto"),
-  progreso: $("progreso"),
-  progresoBarra: $("progreso-barra"),
-  etiquetaResultado: $("etiqueta-resultado"),
-  btnCopiar: $("btn-copiar"),
-  resultado: $("resultado"),
-};
-
-// --- Detección de WebGPU ---
-
-async function detectarWebGPU() {
-  // No basta con que exista navigator.gpu: también tiene que haber un adaptador real
+// Comprueba si el navegador puede usar WebGPU
+async function hayWebGPU() {
+  // Primero miro si existe la API
   if (!("gpu" in navigator)) {
     return false;
   }
+  // Y luego si hay una tarjeta gráfica que se pueda usar
   try {
     const adaptador = await navigator.gpu.requestAdapter();
-    return adaptador !== null;
-  } catch {
+    if (adaptador) {
+      return true;
+    }
+    return false;
+  } catch (error) {
     return false;
   }
 }
 
-async function elegirBackend() {
-  const hayWebGPU = await webgpuDisponible;
-  return hayWebGPU && !webgpuHaFallado ? "webgpu" : "wasm";
+// Muestra un mensaje en el estado
+function ponerEstado(mensaje, tipo) {
+  textoEstado.textContent = mensaje;
+  cajaEstado.className = "estado";
+  if (tipo) {
+    cajaEstado.classList.add(tipo);
+  }
+  barraContenedor.hidden = true;
 }
 
-// --- Carga de modelos ---
+// Muestra el porcentaje de carga del modelo
+function ponerProgreso(porcentaje) {
+  textoEstado.textContent = "Cargando modelo... " + porcentaje + "%";
+  cajaEstado.className = "estado";
+  barraContenedor.hidden = false;
+  barra.style.width = porcentaje + "%";
+}
 
-async function cargarModelo(direccion, backend) {
-  const { modelo } = DIRECCIONES[direccion];
+function ponerBackend() {
+  if (dispositivo === "webgpu") {
+    insigniaBackend.textContent = "Backend: WebGPU";
+  } else {
+    insigniaBackend.textContent = "Backend: WASM";
+  }
+}
 
-  // El progreso global suma lo descargado de todos los archivos del modelo
-  const archivos = new Map();
+// Activa o desactiva los botones
+function bloquearBotones(bloquear) {
+  botonTraducir.disabled = bloquear;
+  botonCambiar.disabled = bloquear;
+  botonCopiar.disabled = bloquear || cajaResultado.textContent === "";
+}
 
-  const progress_callback = (info) => {
-    if (info.status === "progress" && info.total) {
-      archivos.set(info.file, { cargado: info.loaded, total: info.total });
+// Carga el modelo de la dirección actual (o lo coge de los ya cargados)
+async function cargarModelo() {
+  if (modelosCargados[direccion]) {
+    return modelosCargados[direccion];
+  }
+
+  // Un modelo tiene varios archivos, así que sumo el progreso de todos
+  const archivos = {};
+
+  function alProgresar(datos) {
+    if (datos.status === "progress" && datos.total) {
+      archivos[datos.file] = { cargado: datos.loaded, total: datos.total };
+
       let cargado = 0;
       let total = 0;
-      for (const archivo of archivos.values()) {
-        cargado += archivo.cargado;
-        total += archivo.total;
+      for (const nombre in archivos) {
+        cargado += archivos[nombre].cargado;
+        total += archivos[nombre].total;
       }
-      mostrarProgreso(Math.round((cargado / total) * 100));
+      ponerProgreso(Math.round((cargado / total) * 100));
     }
-  };
+  }
 
-  mostrarProgreso(0);
-  return pipeline("translation", modelo, {
-    ...OPCIONES_BACKEND[backend],
-    progress_callback,
-    session_options: { logSeverityLevel: 3 }, // Oculta los avisos internos de onnxruntime
+  // En WebGPU uso el modelo completo y en WASM el cuantizado (más ligero)
+  let tipoDatos = "q8";
+  if (dispositivo === "webgpu") {
+    tipoDatos = "fp32";
+  }
+
+  ponerProgreso(0);
+  const traductor = await pipeline("translation", idiomas[direccion].modelo, {
+    device: dispositivo,
+    dtype: tipoDatos,
+    progress_callback: alProgresar,
+    session_options: { logSeverityLevel: 3 }, // para que onnxruntime no llene la consola de avisos
   });
+
+  modelosCargados[direccion] = traductor;
+  return traductor;
 }
 
-async function obtenerTraductor(direccion) {
-  // Caché: si ya está cargado, se reutiliza
-  if (cacheModelos.has(direccion)) {
-    return cacheModelos.get(direccion);
-  }
-
-  let backend = await elegirBackend();
-  let traductor;
-
-  try {
-    traductor = await cargarModelo(direccion, backend);
-  } catch (error) {
-    if (backend !== "webgpu") {
-      throw error;
-    }
-    // Fallback: si WebGPU falla al cargar, se reintenta automáticamente con WASM
-    console.warn("WebGPU no ha podido cargar el modelo, se usa WASM.", error);
-    webgpuHaFallado = true;
-    backend = "wasm";
-    traductor = await cargarModelo(direccion, backend);
-  }
-
-  const entrada = { traductor, backend };
-  cacheModelos.set(direccion, entrada);
-  mostrarBackend(backend);
-  return entrada;
+// Carga el modelo y traduce el texto
+async function traducirConModelo(texto) {
+  const traductor = await cargarModelo();
+  ponerEstado("Traduciendo...");
+  const salida = await traductor(texto);
+  return salida[0].translation_text;
 }
 
-async function liberarModelo(traductor) {
-  try {
-    await traductor.dispose();
-  } catch {
-    // No es crítico si no se puede liberar
-  }
-}
-
-// --- Traducción ---
-
-async function ejecutarTraduccion(traductor, texto) {
-  // Se traduce línea a línea para conservar los saltos de línea
-  const lineas = texto.split("\n");
-  const conContenido = lineas.filter((linea) => linea.trim() !== "");
-
-  const salida = await traductor(conContenido);
-  const traducciones = salida.map((item) => item.translation_text);
-
-  let i = 0;
-  return lineas.map((linea) => (linea.trim() === "" ? linea : traducciones[i++])).join("\n");
-}
-
-async function traducirTexto(texto) {
-  const direccion = direccionActual;
-  const { traductor, backend } = await obtenerTraductor(direccion);
-
-  mostrarEstado("Traduciendo…");
-  try {
-    return await ejecutarTraduccion(traductor, texto);
-  } catch (error) {
-    if (backend !== "webgpu") {
-      throw error;
-    }
-    // Fallback: si WebGPU falla al traducir, se carga la versión WASM y se repite
-    console.warn("WebGPU ha fallado al traducir, se reintenta con WASM.", error);
-    webgpuHaFallado = true;
-    cacheModelos.delete(direccion);
-    await liberarModelo(traductor);
-
-    mostrarEstado("WebGPU ha fallado, cargando versión WASM… 0%");
-    const nuevo = await obtenerTraductor(direccion);
-    mostrarEstado("Traduciendo…");
-    return ejecutarTraduccion(nuevo.traductor, texto);
-  }
-}
-
-// --- Interfaz ---
-
-function mostrarEstado(texto, tipo = "") {
-  ui.estadoTexto.textContent = texto;
-  ui.estado.className = `estado ${tipo}`.trim();
-  ui.progreso.hidden = true;
-}
-
-function mostrarProgreso(porcentaje) {
-  ui.estadoTexto.textContent = `Cargando modelo… ${porcentaje}%`;
-  ui.estado.className = "estado";
-  ui.progreso.hidden = false;
-  ui.progresoBarra.style.width = `${porcentaje}%`;
-}
-
-function mostrarBackend(backend) {
-  if (backend === "webgpu") {
-    ui.backend.textContent = "Backend: WebGPU";
-    ui.backend.title = "El modelo se ejecuta en la GPU";
-  } else {
-    ui.backend.textContent = webgpuHaFallado ? "Backend: WASM (fallback)" : "Backend: WASM";
-    ui.backend.title = "El modelo se ejecuta en la CPU con WebAssembly";
-  }
-}
-
-function setOcupado(ocupado) {
-  ui.btnTraducir.disabled = ocupado;
-  ui.btnCambiar.disabled = ocupado;
-  ui.btnCopiar.disabled = ocupado || ui.resultado.textContent === "";
-}
-
-function mensajeDeError(error) {
-  const texto = String(error?.message ?? error);
-  if (/fetch|network|Failed to load|404/i.test(texto)) {
-    return "No se ha podido descargar el modelo. Comprueba tu conexión a internet e inténtalo de nuevo.";
-  }
-  if (/memory|OOM|allocation/i.test(texto)) {
-    return "No hay memoria suficiente para ejecutar el modelo. Cierra otras pestañas e inténtalo de nuevo.";
-  }
-  return `Ha ocurrido un error al traducir: ${texto}`;
-}
-
-function actualizarTextosDireccion() {
-  const d = DIRECCIONES[direccionActual];
-  ui.textoDireccion.textContent = d.etiqueta;
-  ui.idiomaOrigen.textContent = d.origen;
-  ui.idiomaDestino.textContent = d.destino;
-  ui.etiquetaEntrada.textContent = d.etiquetaEntrada;
-  ui.etiquetaResultado.textContent = d.etiquetaResultado;
-  ui.entrada.placeholder = d.placeholder;
-
-  if (cacheModelos.has(direccionActual)) {
-    mostrarBackend(cacheModelos.get(direccionActual).backend);
-  }
-}
-
-// --- Eventos ---
-
-async function alPulsarTraducir() {
-  const texto = ui.entrada.value.trim();
-  if (!texto) {
-    mostrarEstado("Escribe un texto para traducir.", "error");
-    ui.entrada.focus();
+// Botón Traducir
+async function traducir() {
+  const texto = textoEntrada.value.trim();
+  if (texto === "") {
+    ponerEstado("Escribe un texto para traducir.", "error");
     return;
   }
 
-  setOcupado(true);
+  bloquearBotones(true);
+
   try {
-    ui.resultado.textContent = await traducirTexto(texto);
-    mostrarEstado("Listo", "ok");
+    let resultado;
+    try {
+      resultado = await traducirConModelo(texto);
+    } catch (error) {
+      // Si falla con WebGPU, cambio a WASM y lo intento otra vez
+      if (dispositivo === "webgpu") {
+        console.warn("WebGPU ha fallado, cambiando a WASM:", error);
+        dispositivo = "wasm";
+        modelosCargados = {}; // los modelos de WebGPU ya no sirven
+        ponerBackend();
+        resultado = await traducirConModelo(texto);
+      } else {
+        throw error;
+      }
+    }
+
+    cajaResultado.textContent = resultado;
+    ponerEstado("Listo", "ok");
   } catch (error) {
     console.error("Error al traducir:", error);
-    mostrarEstado(mensajeDeError(error), "error");
-  } finally {
-    setOcupado(false);
-  }
-}
-
-function alCambiarDireccion() {
-  direccionActual = direccionActual === "en-es" ? "es-en" : "en-es";
-
-  const traduccion = ui.resultado.textContent;
-  if (traduccion) {
-    ui.entrada.value = traduccion;
-    ui.resultado.textContent = "";
+    ponerEstado("Error: no se ha podido traducir. Revisa tu conexión e inténtalo de nuevo.", "error");
   }
 
-  actualizarTextosDireccion();
-  setOcupado(false);
-  mostrarEstado("Listo");
+  bloquearBotones(false);
 }
 
-async function alCopiar() {
-  const texto = ui.resultado.textContent;
-  if (!texto) return;
+// Cambia los textos de la página según la dirección
+function actualizarTextos() {
+  const datos = idiomas[direccion];
+  document.getElementById("texto-direccion").textContent = datos.boton;
+  document.getElementById("idioma-origen").textContent = datos.origen;
+  document.getElementById("idioma-destino").textContent = datos.destino;
+  document.getElementById("etiqueta-entrada").textContent = datos.etiquetaEntrada;
+  document.getElementById("etiqueta-resultado").textContent = datos.etiquetaResultado;
+  textoEntrada.placeholder = datos.placeholder;
+}
 
+// Botón de cambiar idioma
+function cambiarDireccion() {
+  if (direccion === "en-es") {
+    direccion = "es-en";
+  } else {
+    direccion = "en-es";
+  }
+  cajaResultado.textContent = "";
+  actualizarTextos();
+  bloquearBotones(false);
+  ponerEstado("Listo");
+}
+
+// Botón Copiar
+async function copiar() {
   try {
-    await navigator.clipboard.writeText(texto);
-    ui.btnCopiar.textContent = "¡Copiado!";
-  } catch {
-    ui.btnCopiar.textContent = "No se pudo copiar";
+    await navigator.clipboard.writeText(cajaResultado.textContent);
+    botonCopiar.textContent = "¡Copiado!";
+  } catch (error) {
+    botonCopiar.textContent = "No se pudo copiar";
   }
-  setTimeout(() => {
-    ui.btnCopiar.textContent = "Copiar";
+  setTimeout(function () {
+    botonCopiar.textContent = "Copiar";
   }, 1500);
 }
 
-function alPulsarTecla(evento) {
-  if (evento.key === "Enter" && (evento.ctrlKey || evento.metaKey)) {
-    evento.preventDefault();
-    if (!ui.btnTraducir.disabled) {
-      alPulsarTraducir();
-    }
+// Al cargar la página
+async function iniciar() {
+  botonTraducir.addEventListener("click", traducir);
+  botonCambiar.addEventListener("click", cambiarDireccion);
+  botonCopiar.addEventListener("click", copiar);
+
+  actualizarTextos();
+
+  if (await hayWebGPU()) {
+    dispositivo = "webgpu";
   }
-}
-
-// --- Inicialización ---
-
-function iniciar() {
-  ui.btnTraducir.addEventListener("click", alPulsarTraducir);
-  ui.btnCambiar.addEventListener("click", alCambiarDireccion);
-  ui.btnCopiar.addEventListener("click", alCopiar);
-  ui.entrada.addEventListener("keydown", alPulsarTecla);
-
-  // Red de seguridad: ninguna promesa rechazada queda sin capturar
-  window.addEventListener("unhandledrejection", (evento) => {
-    evento.preventDefault();
-    console.warn("Error no controlado:", evento.reason);
-    mostrarEstado(mensajeDeError(evento.reason), "error");
-    setOcupado(false);
-  });
-
-  actualizarTextosDireccion();
-  webgpuDisponible.then((hayWebGPU) => mostrarBackend(hayWebGPU ? "webgpu" : "wasm"));
-  mostrarEstado("Listo. El modelo se descargará la primera vez que traduzcas.");
+  ponerBackend();
+  ponerEstado("Listo. El modelo se descargará la primera vez que traduzcas.");
 }
 
 iniciar();
