@@ -223,7 +223,7 @@ async function iniciar() {
 
   actualizarTextos();
 
-  if (await hayWebGPU()) {
+if (await hayWebGPU()) {
     dispositivo = "webgpu";
   }
   ponerBackend();
